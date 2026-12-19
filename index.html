@@ -112,6 +112,22 @@
   .t-teal { --c: var(--teal); --cd: var(--teal-d); }
   .t-yellow { --c: var(--yellow); --cd: var(--yellow-d); }
   .t-red { --c: var(--red); --cd: var(--red-d); }
+  .t-green { --c: var(--green); --cd: var(--green-d); }
+  .expr.rtl { direction: rtl; }
+  .expr.long { font-size: clamp(28px, 8vw, 48px); }
+  .fr { display: inline-flex; flex-direction: column; align-items: center; line-height: 1; font-size: .6em; vertical-align: middle; }
+  .fr i { font-style: normal; padding: 0 .15em; }
+  .fr i:first-child { border-bottom: .09em solid currentColor; }
+  .key.wide { grid-column: span 3; height: 56px; }
+  .grade-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 6px; }
+  .gbtn { width: 50px; height: 50px; border: none; border-radius: 14px; background: #fff; font-size: 24px; font-weight: 800; color: var(--ink); box-shadow: 0 4px 0 var(--line); }
+  .gbtn.on { background: var(--primary); color: #fff; box-shadow: 0 4px 0 var(--primary-d); }
+  .tgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .tbtn { border: none; border-radius: 20px; padding: 12px 6px; min-height: 96px; background: var(--c, var(--green)); color: #fff; box-shadow: 0 6px 0 var(--cd, var(--green-d)); font-weight: 800; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+  .tbtn b { font-size: 34px; line-height: 1; }
+  .tbtn small { font-size: 14px; opacity: .95; }
+  .tbtn.mix { grid-column: span 3; min-height: 70px; }
+  .tbtn.mix b { font-size: 24px; }
   .badge { display: inline-block; background: rgba(255,255,255,.28); border-radius: 999px; padding: 2px 9px; font-size: 13px; font-weight: 800; margin-top: 2px; }
   .tile.white .badge { background: #fff1de; color: #8a6300; }
 
@@ -317,6 +333,8 @@
       <h2>ברוכים הבאים למשחק החשבון!</h2>
       <p class="rline" style="margin-bottom:12px">מה השם שלך?</p>
       <input id="setup-name" class="name-in" type="text" maxlength="20" autocomplete="off" aria-label="השם שלך">
+      <p class="rline" style="margin:18px 0 8px">באיזו כיתה?</p>
+      <div class="grade-row" id="setup-grades"></div>
       <p class="rline" style="margin:18px 0 4px">מי משחק?</p>
       <div class="row">
         <button class="btn pink" data-gender="f">👧 אני בת</button>
@@ -332,6 +350,7 @@
       <div class="chips">
         <span class="chip" id="c-stars">⭐ 0</span>
         <span class="chip" id="c-streak">🔥 0</span>
+        <span class="chip" id="c-grade"></span>
       </div>
       <div class="chips">
         <button class="icon-btn" id="tog-sound" aria-label="צלילים">🔊</button>
@@ -433,8 +452,28 @@ const DEF = () => ({
   name: '', gender: '', stars: 0, xp: 0, freeBoxes: 0,
   heroes: { owned: {}, skin: {}, buddy: '' },
   streak: { last: '', count: 0 }, stats: {}, days: {}, best: {},
-  settings: { add: true, sub: true, mul: true, div: true, range: 100, perRound: 10, voice: true, sound: true }
+  settings: { grade: 0, add: true, sub: true, mul: true, div: true, big: false, frac: false, dec: false, pct: false,
+              range: 1000, tables: [2, 3, 4, 5, 6, 7, 8, 9, 10], perRound: 10, voice: true, sound: true }
 });
+/* Grade presets (roughly the Israeli curriculum). Picking a grade overwrites the topics; parents can still fine-tune them. */
+const TOPICS = ['add', 'sub', 'mul', 'div', 'big', 'frac', 'dec', 'pct'];
+const TOPIC_NAME = { add: 'חיבור', sub: 'חיסור', mul: 'לוח הכפל', div: 'חילוק (לוח הכפל)', big: 'כפל וחילוק במספרים גדולים', frac: 'שבר מכמות', dec: 'מספרים עשרוניים', pct: 'אחוזים' };
+const ALL_TABLES = [2, 3, 4, 5, 6, 7, 8, 9, 10];
+const GRADES = {
+  1: { add: true, sub: true, range: 20 },
+  2: { add: true, sub: true, mul: true, range: 100, tables: [2, 3, 4, 5, 10] },
+  3: { add: true, sub: true, mul: true, div: true, range: 1000 },
+  4: { add: true, sub: true, mul: true, div: true, big: true, frac: true, range: 10000 },
+  5: { add: true, sub: true, mul: true, div: true, big: true, frac: true, dec: true, range: 100000 },
+  6: { add: true, sub: true, mul: true, div: true, big: true, frac: true, dec: true, pct: true, range: 1000000 }
+};
+const GRADE_HE = ['', 'א', 'ב', 'ג', 'ד', 'ה', 'ו'];
+const gradeLabel = n => `כיתה ${GRADE_HE[n] || ''}'`;
+function applyGrade(n) {
+  const s = P.settings;
+  TOPICS.forEach(t => s[t] = false);
+  Object.assign(s, { tables: ALL_TABLES.slice() }, GRADES[n], { grade: n });
+}
 let P = load();
 function load() {
   try {
@@ -447,6 +486,8 @@ function load() {
         heroes: Object.assign(def.heroes, d.heroes || {})
       });
       if (d.xp === undefined) out.xp = d.stars || 0;     // older version: stars were also the level counter
+      // older version had no grades: it was built for grade 3, so keep the player's own settings and call it grade 3
+      if (!d.settings || d.settings.grade === undefined) { out.settings.grade = 3; out.settings.range = (d.settings && d.settings.range) || 100; }
       return out;
     }
   } catch (e) {}
@@ -523,9 +564,10 @@ function numToHe(n) {
   n = Math.floor(n);
   if (n < 0) return 'מינוס ' + numToHe(-n);
   if (n === 0) return HE_ONES[0];
-  if (n >= 10000) return String(n).split('').map(d => HE_ONES[+d]).join(' ');
-  const th = Math.floor(n / 1000), hu = Math.floor(n % 1000 / 100), r = n % 100, parts = [];
-  if (th) parts.push(HE_THOU[th]);
+  if (n >= 1e9) return String(n).split('').map(d => HE_ONES[+d]).join(' ');
+  const mil = Math.floor(n / 1e6), th = Math.floor(n % 1e6 / 1000), hu = Math.floor(n % 1000 / 100), r = n % 100, parts = [];
+  if (mil) parts.push(mil === 1 ? 'מיליון' : mil === 2 ? 'שני מיליון' : numToHe(mil) + ' מיליון');
+  if (th) parts.push(th < 10 ? HE_THOU[th] : numToHe(th) + ' אלף');
   if (hu) parts.push(HE_HUND[hu]);
   let rest = '', compound = false;
   if (r >= 20 && r % 10) { rest = HE_TENS[Math.floor(r / 10)] + ' ו' + HE_ONES[r % 10]; compound = true; }
@@ -540,6 +582,9 @@ function toHebrewSpeech(t) {
   return String(t || '')
     .replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ')
     .replace(/([א-ת])-(?=\d)/g, '$1')
+    .replace(/(\d),(?=\d{3})/g, '$1')
+    .replace(/(\d+)\.(\d+)/g, (m, a, b) => numToHe(+a) + ' נקודה ' + (b[0] === '0' ? b.split('').map(d => HE_ONES[+d]).join(' ') : numToHe(+b)))
+    .replace(/(\d+)%/g, (m, a) => numToHe(+a) + ' אחוז')
     .replace(/\d+/g, d => numToHe(+d))
     .replace(/×/g, ' כפול ').replace(/÷/g, ' חלקי ').replace(/[−-]/g, ' פחות ').replace(/\+/g, ' ועוד ').replace(/=/g, ' שווה ')
     .replace(/[^֐-׿\s.,?!]/g, ' ')
@@ -735,44 +780,101 @@ function toast(t) {
    Smart practice: skill selection + problem generation
    ================================================== */
 const OPS = { add: '+', sub: '−', mul: '×', div: '÷' };
-const WORD = { '+': 'ועוד', '−': 'פחות', '×': 'כפול', '÷': 'חלקי' };
+const OF = 'מ־';   // "¾ מ־20", "25% מ־80"
+const WORD = { '+': 'ועוד', '−': 'פחות', '×': 'כפול', '÷': 'חלקי', [OF]: 'מתוך' };
 const opOf = k => k.replace(/\d+/, '');
-const skillsOf = op => (op === 'add' || op === 'sub') ? [op] : range(2, 10).map(t => op + t);
+const tables = () => (P.settings.tables && P.settings.tables.length ? P.settings.tables : ALL_TABLES);
+const SKILLS = { big: ['mx', 'mm', 'dd'], frac: ['fr'], dec: ['da', 'ds'], pct: ['pc'] };
+const skillsOf = op => (op === 'add' || op === 'sub') ? [op] : (op === 'mul' || op === 'div') ? tables().map(t => op + t) : SKILLS[op];
+const gradeNow = () => P.settings.grade || 3;
+const round2 = x => Math.round(x * 100) / 100;
+const fmt = v => Number.isInteger(v) ? (Math.abs(v) >= 10000 ? v.toLocaleString('en-US') : String(v)) : String(round2(v));
+const gcd = (x, y) => y ? gcd(y, x % y) : x;
 function errRate(k) { const st = P.stats[k]; if (!st || !st.r.length) return null; return st.r.filter(x => !x).length / st.r.length; }
 function skillWeight(k) { const st = P.stats[k]; if (!st || st.n < 2) return 2.2; return 1 + 6 * errRate(k); }
 function pickSkill() {
   const s = P.settings;
-  let ops = ['add', 'sub', 'mul', 'div'].filter(o => s[o]); if (!ops.length) ops = ['add'];
+  let ops = TOPICS.filter(o => s[o]); if (!ops.length) ops = ['add'];
   const opW = ops.map(o => { const ks = skillsOf(o); return ks.reduce((m, k) => m + skillWeight(k), 0) / ks.length; });
   const op = wpick(ops, opW), ks = skillsOf(op);
   return ks.length === 1 ? ks[0] : wpick(ks, ks.map(skillWeight));
 }
+/* ---- fractions in Hebrew: "שלושה רבעים", "שתי חמישיות" ---- */
+const DEN_HE = { 2: ['חצי', 'חצאים', 'm'], 3: ['שליש', 'שלישים', 'm'], 4: ['רבע', 'רבעים', 'm'], 5: ['חמישית', 'חמישיות', 'f'],
+                 6: ['שישית', 'שישיות', 'f'], 8: ['שמינית', 'שמיניות', 'f'], 10: ['עשירית', 'עשיריות', 'f'] };
+const NUM_M = ['', 'אחד', 'שני', 'שלושה', 'ארבעה', 'חמישה', 'שישה', 'שבעה', 'שמונה', 'תשעה'];
+const NUM_F = ['', 'אחת', 'שתי', 'שלוש', 'ארבע', 'חמש', 'שש', 'שבע', 'שמונה', 'תשע'];
+const fracWords = (n, d) => n === 1 ? DEN_HE[d][0] : (DEN_HE[d][2] === 'm' ? NUM_M : NUM_F)[n] + ' ' + DEN_HE[d][1];
+const fracHTML = (n, d) => `<span class="fr"><i>${n}</i><i>${d}</i></span>`;
+function intProblem(a, b, sym, skill) {
+  const ans = sym === '+' ? a + b : sym === '−' ? a - b : sym === '×' ? a * b : a / b;
+  return { a, b, ans, op: sym, skill, A: fmt(a), B: fmt(b), sayA: fmt(a), sayB: fmt(b),
+           text: `${a} ${sym} ${b}`, say: `${fmt(a)} ${WORD[sym]} ${fmt(b)}` };
+}
+function tableFact(t) { let o = rnd(1, 10); if (o === 1 && Math.random() < .7) o = rnd(2, 10); return o; }
 function makeProblem(skill) {
-  const Rg = P.settings.range, op = opOf(skill);
-  let a, b, ans;
+  const Rg = P.settings.range, op = opOf(skill), G = gradeNow();
   if (op === 'add') {
+    let a, b;
     if (Rg <= 20) { a = rnd(2, Rg - 2); b = rnd(2, Rg - a); }
     else { a = rnd(Math.round(Rg * .1), Math.round(Rg * .6)); b = rnd(Math.round(Rg * .05), Rg - a); }
-    ans = a + b;
-  } else if (op === 'sub') {
-    a = rnd(Rg <= 20 ? 6 : Math.round(Rg * .3), Rg); b = rnd(Math.max(2, Math.round(a * .1)), a - 2); ans = a - b;
-  } else if (op === 'mul') {
-    const t = +skill.slice(3); let o = rnd(1, 10); if (o === 1 && Math.random() < .7) o = rnd(2, 10);
-    [a, b] = Math.random() < .5 ? [t, o] : [o, t]; ans = a * b;
-  } else {
-    const t = +skill.slice(3); let q = rnd(1, 10); if (q === 1 && Math.random() < .7) q = rnd(2, 10);
-    a = t * q; b = t; ans = q;
+    return intProblem(a, b, '+', skill);
   }
-  const sym = OPS[op];
-  return { a, b, ans, op: sym, skill, text: `${a} ${sym} ${b}`, say: `${a} ${WORD[sym]} ${b}` };
+  if (op === 'sub') {
+    const a = rnd(Rg <= 20 ? 6 : Math.round(Rg * .3), Rg), b = rnd(Math.max(2, Math.round(a * .1)), a - 2);
+    return intProblem(a, b, '−', skill);
+  }
+  if (op === 'mul') { const t = +skill.slice(3), o = tableFact(t); return Math.random() < .5 ? intProblem(t, o, '×', skill) : intProblem(o, t, '×', skill); }
+  if (op === 'div') { const t = +skill.slice(3), q = tableFact(t); return intProblem(t * q, t, '÷', skill); }
+  if (skill === 'mx') {          // round tens/hundreds: 40 × 6, 300 × 7, 57 × 100
+    if (Math.random() < .5) { const m = pick(G >= 5 ? [10, 100, 1000] : [10, 100]); return intProblem(rnd(2, 9) * m, rnd(2, 9), '×', skill); }
+    return intProblem(rnd(2, G >= 5 ? 999 : 99), pick(G >= 5 ? [10, 100, 1000] : [10, 100]), '×', skill);
+  }
+  if (skill === 'mm') {          // multi-digit multiplication
+    if (G <= 4 || Math.random() < .35) return intProblem(rnd(12, G >= 6 ? 999 : 99), rnd(2, 9), '×', skill);
+    return intProblem(rnd(11, 45), rnd(11, G >= 6 ? 45 : 25), '×', skill);
+  }
+  if (skill === 'dd') {          // long division, always exact
+    if (G >= 6 && Math.random() < .5) { const b = rnd(11, 25), q = rnd(5, 40); return intProblem(b * q, b, '÷', skill); }
+    const b = rnd(2, 9), q = rnd(11, G >= 5 ? 150 : 40); return intProblem(b * q, b, '÷', skill);
+  }
+  if (skill === 'fr') {          // fraction of a quantity: ¾ מ־20
+    const d = pick(G <= 3 ? [2, 4] : G === 4 ? [2, 3, 4, 5, 10] : [2, 3, 4, 5, 6, 8, 10]);
+    let n = G <= 3 ? 1 : rnd(1, d - 1); while (gcd(n, d) > 1) n = rnd(1, d - 1);   // reduced fractions only
+    const b = d * rnd(2, G >= 5 ? 12 : 10), ans = b / d * n;
+    return { a: n, d, b, ans, op: OF, skill, rtl: true, noHideA: true, A: fracHTML(n, d), B: fmt(b), sayA: fracWords(n, d), sayB: fmt(b),
+             text: `${n}/${d} מ-${b}`, say: `${fracWords(n, d)} מתוך ${b}` };
+  }
+  if (skill === 'pc') {          // percent of a quantity: 25% מ־80
+    const pc = pick([10, 20, 25, 50, 75, 5, 30, 40, 60]), unit = 100 / gcd(pc, 100), b = unit * rnd(1, Math.max(2, Math.floor(400 / unit))), ans = b * pc / 100;
+    return { a: pc, b, ans, op: OF, skill, rtl: true, noHideA: true, A: pc + '%', B: fmt(b), sayA: pc + '%', sayB: fmt(b),
+             text: `${pc}% מ-${b}`, say: `${pc}% מתוך ${b}` };
+  }
+  // decimals: one decimal place in grade 5, up to two in grade 6
+  const places = G >= 6 && Math.random() < .5 ? 2 : 1, k = Math.pow(10, places);
+  let x = rnd(k + 1, k * (places === 2 ? 20 : 30)), y = rnd(k / 10 + 1, k * (places === 2 ? 10 : 20));
+  if (skill === 'ds' && y >= x) [x, y] = [y + k, x];
+  const a = x / k, b = y / k, sym = skill === 'ds' ? '−' : '+';
+  const p = intProblem(a, b, sym, skill); p.ans = round2(p.ans); p.dec = true; p.places = places;
+  return p;
 }
 function distractors(p, n = 3) {
   const A = p.ans, c = new Set();
+  if (p.dec) {
+    const st = p.places === 2 ? .01 : .1;
+    const put = v => { v = round2(v); if (v > 0 && v !== A) c.add(v); };
+    [st, -st, 1, -1, 10 * st, -10 * st].forEach(d => put(A + d));
+    put(p.op === '+' ? p.a - p.b : p.a + p.b);
+    const out = shuffle([...c]).slice(0, n);
+    while (out.length < n) { const v = round2(A + rnd(-9, 9) * st); if (v > 0 && v !== A && !out.includes(v)) out.push(v); }
+    return out;
+  }
   const put = v => { if (Number.isInteger(v) && v >= 0 && v !== A) c.add(v); };
   [1, -1, 2, -2].forEach(d => put(A + d));
-  if (p.op === '+' || p.op === '−') { put(A + 10); put(A - 10); }
-  if (p.op === '×') { put((p.a + 1) * p.b); put((p.a - 1) * p.b); put(p.a * (p.b + 1)); put(p.a * (p.b - 1)); put(p.a + p.b); }
-  if (p.op === '÷') { put(A + 3); put(p.a - p.b); }
+  if (p.op === '+' || p.op === '−') { put(A + 10); put(A - 10); if (A >= 1000) { put(A + 100); put(A - 100); put(A + 1000); put(A - 1000); } }
+  if (p.op === '×') { put((p.a + 1) * p.b); put((p.a - 1) * p.b); put(p.a * (p.b + 1)); put(p.a * (p.b - 1)); put(p.a + p.b); if (A >= 100) { put(A * 10); put(A / 10); put(A + 10); put(A - 10); } }
+  if (p.op === '÷') { put(A + 3); put(p.a - p.b); if (A >= 20) { put(A + 10); put(A - 10); } }
+  if (p.op === OF) { put(p.skill === 'fr' ? p.b / p.d : p.b / 10); put(p.b - A); put(A * 2); put(A + 5); put(A - 5); }
   if (A >= 12) put(+String(A).split('').reverse().join(''));
   const out = shuffle([...c]).slice(0, n);
   while (out.length < n) { const v = A + rnd(-6, 6); if (v >= 0 && v !== A && !out.includes(v)) out.push(v); }
@@ -786,8 +888,20 @@ function record(skill, ok) {
   save();
 }
 function dotsHTML(rows, cols) { return `<div><div class="dots" style="grid-template-columns:repeat(${cols},14px)">${'<i></i>'.repeat(rows * cols)}</div></div>`; }
+const PCT_HE = { 50: 'חצי', 25: 'רבע', 75: 'שלושה רבעים', 10: 'עשירית', 20: 'חמישית' };
 function hintFor(p, hidden) {
-  const { a, b, ans, op } = p;
+  const { a, b, ans, op } = p, L = s => `<span class="ltr">${s}</span>`;
+  if (p.skill === 'fr') {
+    if (hidden === 'b') return `טיפ: אם ${p.sayA} זה ${ans}, ${p.a > 1 ? `אז ${DEN_HE[p.d][0]} זה ${L(`${ans} ÷ ${p.a}`)}, ו` : ''}השלם הוא פי ${p.d}`;
+    return `טיפ: קודם ${L(`${b} ÷ ${p.d} = ${b / p.d}`)}${p.a > 1 ? `, ואז כפול ${p.a}` : ''}`;
+  }
+  if (p.skill === 'pc') {
+    if (hidden === 'b') return `טיפ: אם ${a}% זה ${ans}, כמה זה 100%?`;
+    return PCT_HE[a] ? `טיפ: ${a}% זה ${PCT_HE[a]}. כמה זה ${PCT_HE[a]} מ־${b}?` : `טיפ: 10% מ־${b} זה ${L(fmt(b / 10))}. ${a}% זה פי ${a / 10}`;
+  }
+  if (p.dec && !hidden) return op === '+' ? 'טיפ: מחברים שלמים עם שלמים, ועשיריות עם עשיריות. הנקודות אחת מתחת לשנייה' : 'טיפ: מחסרים שלמים משלמים, ועשיריות מעשיריות. הנקודות אחת מתחת לשנייה';
+  if (p.skill === 'mx' && !hidden) return `טיפ: מתעלמים רגע מהאפסים, כופלים, ואז מחזירים את האפסים לסוף`;
+  if (p.skill === 'mm' && !hidden) { const big = Math.max(a, b), sm = Math.min(a, b), t = big - big % 10; return t && big % 10 ? `טיפ: ${L(`${t} × ${sm} + ${big % 10} × ${sm}`)}` : ''; }
   if (hidden === 'a' || hidden === 'b') {
     const known = hidden === 'a' ? b : a;
     if (op === '+') return `טיפ: <span class="ltr">${ans} − ${known} = ?</span>`;
@@ -821,6 +935,7 @@ const MODES = {
   match:   { t: 'התאמת זוגות',  e: '🃏', sym: '=',  cls: 't-pink',   c: ['--pink', '--pink-d'],     d: 'מוצאים זוגות' },
   missing: { t: 'המספר החסר',   e: '🧩', sym: '□',  cls: 't-orange', c: ['--orange', '--orange-d'], d: 'מי מתחבא?' },
   tf:      { t: 'נכון או לא?',  e: '⚡', sym: '✓',  cls: 't-teal',   c: ['--teal', '--teal-d'],     d: () => g('החליטי מהר', 'החלט מהר') },
+  times:   { t: 'אלופי לוח הכפל', e: '✖️', sym: '×', cls: 't-green', c: ['--green', '--green-d'], d: 'לוח אחרי לוח, עד הכתר 👑', minGrade: 3 },
   story:   { t: 'סיפורי חשבון', e: '📖', sym: '+',  cls: 't-yellow dark', c: ['--yellow', '--yellow-d'], d: 'שאלות מילוליות' },
   race:    { t: 'מרוץ נגד השעון', e: '⏱️', cls: 't-red', c: ['--red', '--red-d'] }
 };
@@ -835,7 +950,7 @@ function renderHome() {
   $('#lvl-name').textContent = `רמה ${L} · ${levelName(L)}`;
   $('#lvl-next').textContent = `עוד ${hi - P.xp} ⭐ לרמה הבאה ולתיבה חינם`;
   $('#lvl-bar').style.width = Math.round(100 * (P.xp - lo) / (hi - lo)) + '%';
-  $('#tiles').innerHTML = Object.entries(MODES).filter(([k]) => k !== 'race').map(([k, m]) =>
+  $('#tiles').innerHTML = Object.entries(MODES).filter(([k, m]) => k !== 'race' && !(m.minGrade && gradeNow() < m.minGrade)).map(([k, m]) =>
     `<button class="tile ${m.cls}" data-mode="${k}" data-sym="${m.sym}"><span class="ti">${m.e}</span><b>${V(m.t)}</b><small>${V(m.d)}</small></button>`).join('');
   $('#race-sub').innerHTML = `60 שניות, כמה ${g('תספיקי', 'תספיק')}?` + (P.best.race ? ` <span class="badge">🏆 שיא: ${P.best.race}</span>` : '');
   $('#heroes-mini').innerHTML = buddySVG();
@@ -843,6 +958,7 @@ function renderHome() {
   $('#heroes-sub').innerHTML = `${owned} מתוך ${CHARS.length} גיבורים · ` +
     (canOpenBox() ? '<span class="badge">🎁 יש תיבה לפתוח!</span>' : lockedHeroes().length ? `עוד ${BOX_COST - P.stars} ⭐ לתיבה` : 'כולם אצלך! 👑');
   $('#tog-sound').textContent = P.settings.sound ? '🔊' : '🔇';
+  $('#c-grade').textContent = '🎒 ' + gradeLabel(gradeNow());
   updateChips();
   show('scr-home');
 }
@@ -853,7 +969,7 @@ function renderHome() {
 let R = null;
 // timeouts that die with the round (going home or starting a new round cancels them)
 function later(fn, ms) { const r = R; setTimeout(() => { if (R === r && R) fn(); }, ms); }
-function startMode(mode) {
+function startMode(mode, table) {
   ac();
   if (R && R.timer) clearInterval(R.timer);
   R = { mode, idx: 0, total: P.settings.perRound, correct: 0, answered: 0, stars: 0, t0: Date.now(), combo: 0, bestCombo: 0,
@@ -865,6 +981,7 @@ function startMode(mode) {
   show('scr-game');
   if (mode === 'match') initMatch();
   else if (mode === 'race') startRace();
+  else if (mode === 'times') { if (table) startTable(table); else renderTablePicker(); }
   else nextQ();
 }
 function newProblem(filter) {
@@ -880,12 +997,20 @@ function nextQ() {
   if (R.idx >= R.total) return endRound();
   R.idx++; R.attempts = 0; R.locked = false; R.input = '';
   setProg((R.idx - 1) / R.total);
-  setMeta(`${MODES[R.mode].e} ${V(MODES[R.mode].t)} · תרגיל ${R.idx} מתוך ${R.total}`);
+  setMeta(R.mode === 'times'
+    ? `✖️ ${R.table === 'mix' ? 'לוח הכפל מעורבב' : 'לוח הכפל של ' + R.table} · תרגיל ${R.idx} מתוך ${R.total}`
+    : `${MODES[R.mode].e} ${V(MODES[R.mode].t)} · תרגיל ${R.idx} מתוך ${R.total}`);
   RENDER[R.mode]();
 }
 const cardTop = () => `<div class="buddy card-buddy" id="card-buddy">${buddySVG()}</div><button class="say" data-act="speak" aria-label="הקראה">🔊</button>`;
 const T = v => `<span>${v}</span>`, O = v => `<span class="op">${v}</span>`;
 const exprHTML = tokens => `<div class="expr">${tokens.join('')}</div>`;
+// The problem as "A op B = last"; hide 'a' or 'b' to put the slot there instead (missing-number mode).
+function exprP(p, last, hide) {
+  const long = (p.text.length + String(p.ans).length) > 13;
+  const toks = [hide === 'a' ? SLOT : T(p.A), O(p.op), hide === 'b' ? SLOT : T(p.B), O('='), last];
+  return `<div class="expr${p.rtl ? ' rtl' : ''}${long ? ' long' : ''}">${toks.join('')}</div>`;
+}
 const SLOT = '<span class="slot" id="slot">?</span>';
 function buddyReact(cls) {
   const b = $('#card-buddy'); if (!b) return;
@@ -905,59 +1030,97 @@ function oops(text, speakText) {
   buddyReact('sad');
   setMsg(text, 'bad'); if (speakText) say(speakText);
 }
-function optionsHTML(opts) { return `<div class="options">${opts.map((o, i) => `<button class="opt o${i}" data-opt="${o}">${o}</button>`).join('')}</div>`; }
+function optionsHTML(opts) { return `<div class="options">${opts.map((o, i) => `<button class="opt o${i}" data-opt="${o}">${fmt(o)}</button>`).join('')}</div>`; }
 
 const RENDER = {
   quiz() {
     const p = R.p = newProblem(); R.say = p.say;
-    $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}${exprHTML([T(p.a), O(p.op), T(p.b), O('='), SLOT])}</div>${optionsHTML(shuffle([p.ans, ...distractors(p)]))}`;
+    $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}${exprP(p, SLOT)}</div>${optionsHTML(shuffle([p.ans, ...distractors(p)]))}`;
   },
   pad() {
     const p = R.p = newProblem(); R.say = p.say; R.expect = p.ans; R.hidden = null;
-    $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}${exprHTML([T(p.a), O(p.op), T(p.b), O('='), SLOT])}</div>${numpadHTML()}`;
+    $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}${exprP(p, SLOT)}</div>${numpadHTML(p.dec)}`;
   },
   missing() {
-    const p = R.p = newProblem(), h = R.hidden = Math.random() < .5 ? 'a' : 'b';
+    const p = R.p = newProblem(), h = R.hidden = p.noHideA || Math.random() < .5 ? 'b' : 'a';
     R.expect = p[h];
-    R.say = `${h === 'a' ? 'כמה' : p.a} ${WORD[p.op]} ${h === 'b' ? 'כמה' : p.b} שווה ${p.ans}`;
-    $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}${exprHTML([h === 'a' ? SLOT : T(p.a), O(p.op), h === 'b' ? SLOT : T(p.b), O('='), T(p.ans)])}</div>${numpadHTML()}`;
+    R.say = `${h === 'a' ? 'כמה' : p.sayA} ${WORD[p.op]} ${h === 'b' ? 'כמה' : p.sayB} שווה ${fmt(p.ans)}`;
+    $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}${exprP(p, T(fmt(p.ans)), h)}</div>${numpadHTML(p.dec)}`;
   },
   story() {
-    const p = R.p = newProblem(q => q.a >= 3 && q.b >= 3 && q.ans >= 1);
+    const p = R.p = newProblem(q => q.op === OF || q.dec || (q.a >= 3 && q.b >= 3 && q.ans >= 1));
     R.expect = p.ans; R.hidden = null;
     const txt = storyText(p); R.say = txt;
-    $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}<div class="story">${txt}</div><div class="story-ans">התשובה: ${SLOT}</div></div>${numpadHTML()}`;
+    $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}<div class="story">${txt}</div><div class="story-ans">התשובה: ${SLOT}</div></div>${numpadHTML(p.dec)}`;
   },
   tf() {
     const p = R.p = newProblem(), isTrue = Math.random() < .5;
     R.shown = isTrue ? p.ans : distractors(p, 1)[0]; R.isTrue = isTrue;
-    R.say = `${p.say} שווה ${R.shown}?`;
-    $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}${exprHTML([T(p.a), O(p.op), T(p.b), O('='), `<span class="slot typed" id="slot">${R.shown}</span>`])}</div>
+    R.say = `${p.say} שווה ${fmt(R.shown)}?`;
+    $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}${exprP(p, `<span class="slot typed" id="slot">${fmt(R.shown)}</span>`)}</div>
       <div class="options tf"><button class="opt yes" data-tf="1">✓ נכון</button><button class="opt no" data-tf="0">✗ לא נכון</button></div>`;
+  },
+  times() {
+    const p = R.p = timesProblem(); R.say = p.say; R.expect = p.ans; R.hidden = null;
+    $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}${exprP(p, SLOT)}</div>${numpadHTML(false)}`;
   }
 };
-function numpadHTML() {
-  const k = [1, 2, 3, 4, 5, 6, 7, 8, 9, 'del', 0, 'ok'];
+function numpadHTML(dot) {
+  const k = dot ? [1, 2, 3, 4, 5, 6, 7, 8, 9, '.', 0, 'del', 'ok'] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 'del', 0, 'ok'];
   return `<div class="numpad">${k.map(x =>
     x === 'del' ? '<button class="key del" data-k="del" aria-label="מחיקה">⌫</button>' :
-    x === 'ok' ? '<button class="key ok" data-k="ok" aria-label="בדיקה">✔</button>' :
+    x === 'ok' ? `<button class="key ok${dot ? ' wide' : ''}" data-k="ok" aria-label="בדיקה">✔</button>` :
     `<button class="key" data-k="${x}">${x}</button>`).join('')}</div>`;
+}
+
+/* ---- times-table trainer (grade 3 and up) ---- */
+const MASTER_N = 10;   // a table is "mastered" when the last 10+ answers on it are at least 90% right
+function tableState(t) {
+  const st = P.stats['mul' + t];
+  if (!st || !st.r.length) return { pct: null, master: false };
+  const pct = st.r.reduce((x, y) => x + y, 0) / st.r.length;
+  return { pct, master: st.r.length >= MASTER_N && pct >= .9 };
+}
+function renderTablePicker() {
+  const done = ALL_TABLES.filter(t => tableState(t).master).length;
+  setProg(done / ALL_TABLES.length);
+  setMeta(`✖️ אלופי לוח הכפל · ${done} מתוך ${ALL_TABLES.length} לוחות עם כתר 👑`);
+  $('#g-body').innerHTML = `<div class="tgrid">${ALL_TABLES.map(t => {
+      const s = tableState(t);
+      return `<button class="tbtn" data-table="${t}"><b>${t}</b><small>${s.master ? '👑 אלוף' : s.pct === null ? 'עוד לא תרגלנו' : Math.round(s.pct * 100) + '% נכון'}</small></button>`;
+    }).join('')}
+    <button class="tbtn mix" data-table="mix" style="--c:var(--primary);--cd:var(--primary-d)"><b>🔀 הכול מעורבב</b><small>המשחק בוחר את הלוחות שהכי צריך לתרגל</small></button></div>
+    <div class="muted" style="text-align:center;margin-top:14px;font-size:15px">${g('בחרי', 'בחר')} לוח. כתר 👑 מקבלים כשעונים נכון כמעט תמיד על הלוח.</div>`;
+}
+function startTable(t) {
+  R.table = t; R.idx = 0; R.total = t === 'mix' ? P.settings.perRound : 10;
+  R.queue = t === 'mix' ? null : shuffle(range(1, 10));
+  R.wasMaster = t === 'mix' ? null : tableState(t).master;
+  sfx('tap'); nextQ();
+}
+function timesProblem() {
+  if (R.table === 'mix') { const t = wpick(ALL_TABLES, ALL_TABLES.map(x => skillWeight('mul' + x))), o = tableFact(t); return Math.random() < .5 ? intProblem(t, o, '×', 'mul' + t) : intProblem(o, t, '×', 'mul' + t); }
+  const t = R.table, o = R.queue.pop();
+  return Math.random() < .5 ? intProblem(t, o, '×', 'mul' + t) : intProblem(o, t, '×', 'mul' + t);
 }
 function updateSlot() {
   const s = $('#slot'); if (!s) return;
   s.textContent = R.input || '?'; s.classList.toggle('typed', !!R.input); s.classList.remove('ok', 'bad');
 }
 function typeKey(k) {
-  if (!R || R.locked || !['pad', 'missing', 'story'].includes(R.mode)) return;
+  if (!R || R.locked || !R.p || !['pad', 'missing', 'story', 'times'].includes(R.mode)) return;
   if (k === 'del') { R.input = R.input.slice(0, -1); updateSlot(); sfx('tap'); return; }
   if (k === 'ok') return checkTyped();
-  if (R.input.length >= 4) return;
-  if (R.input === '0') R.input = '';
+  if (R.input.length >= 8) return;
+  if (k === '.') {
+    if (!R.p.dec || R.input.includes('.')) return;
+    if (!R.input) R.input = '0';
+  } else if (R.input === '0') R.input = '';
   R.input += k; updateSlot(); sfx('tap');
 }
 function checkTyped() {
-  if (R.locked || !R.input) return;
-  const ok = +R.input === R.expect, slot = $('#slot');
+  if (R.locked || !R.input || R.input.endsWith('.')) return;
+  const ok = Math.abs(parseFloat(R.input) - R.expect) < 1e-9, slot = $('#slot');
   R.locked = true;
   if (ok) {
     if (R.attempts === 0) { record(R.p.skill, true); R.correct++; }
@@ -971,8 +1134,8 @@ function checkTyped() {
     later(() => { const h = hintFor(R.p, R.hidden); if (h) setMsg(h, 'hint'); R.input = ''; updateSlot(); R.locked = false; }, 1000);
   } else {
     R.answered++;
-    slot.textContent = R.expect; slot.classList.remove('bad'); slot.classList.add('ok');
-    oops(`התשובה הנכונה היא <span class="ltr">${R.expect}</span>. ${g('בפעם הבאה תצליחי!', 'בפעם הבאה תצליח!')}`, 'התשובה היא ' + R.expect);
+    slot.textContent = fmt(R.expect); slot.classList.remove('bad'); slot.classList.add('ok');
+    oops(`התשובה הנכונה היא <span class="ltr">${fmt(R.expect)}</span>. ${g('בפעם הבאה תצליחי!', 'בפעם הבאה תצליח!')}`, 'התשובה היא ' + fmt(R.expect));
     later(nextQ, 2600);
   }
 }
@@ -981,9 +1144,9 @@ function answerChoice(btn, val) {
   const p = R.p, ok = val === p.ans, slot = $('#slot');
   document.querySelectorAll('.opt').forEach(b => { b.disabled = true; if (+b.dataset.opt === p.ans) b.classList.add('correct'); else if (b !== btn) b.classList.add('dim'); });
   record(p.skill, ok); R.answered++;
-  slot.textContent = p.ans; slot.classList.add('ok');
+  slot.textContent = fmt(p.ans); slot.classList.add('ok');
   if (ok) { R.correct++; celebrate(btn); }
-  else { btn.classList.add('wrong'); oops(`לא נורא. התשובה: <span class="ltr">${p.ans}</span>`, 'התשובה היא ' + p.ans); }
+  else { btn.classList.add('wrong'); oops(`לא נורא. התשובה: <span class="ltr">${fmt(p.ans)}</span>`, 'התשובה היא ' + fmt(p.ans)); }
   if (R.mode === 'race') { later(raceNext, ok ? 450 : 1300); return; }
   later(nextQ, ok ? 1000 : 2000);
 }
@@ -993,15 +1156,40 @@ function answerTF(btn, saidTrue) {
   document.querySelectorAll('.opt').forEach(b => { b.disabled = true; if (b !== btn) b.classList.add('dim'); });
   record(p.skill, ok); R.answered++;
   if (ok) { R.correct++; btn.classList.add('correct'); celebrate(btn); }
-  else { btn.classList.add('wrong'); oops(`לא הפעם. <span class="ltr">${p.text} = ${p.ans}</span>`, `${p.say} שווה ${p.ans}`); }
-  if (!R.isTrue) slot.innerHTML = `<s style="opacity:.6">${R.shown}</s>&nbsp;${p.ans}`;
+  else { btn.classList.add('wrong'); oops(`לא הפעם. <span class="${p.rtl ? '' : 'ltr'}">${p.A} ${p.op}${p.rtl ? '' : ' '}${p.B} = ${fmt(p.ans)}</span>`, `${p.say} שווה ${fmt(p.ans)}`); }
+  if (!R.isTrue) slot.innerHTML = `<s style="opacity:.6">${fmt(R.shown)}</s>&nbsp;${fmt(p.ans)}`;
   slot.classList.remove('typed'); slot.classList.add('ok');
   later(nextQ, ok ? 1000 : 2300);
 }
 
 /* ---- word problems (gendered) ---- */
 function storyText(p) {
-  const n = N(), a = p.a, b = p.b;
+  const n = N();
+  if (p.skill === 'fr') {
+    const f = p.sayA, b = p.b;
+    return pick([`בכיתה יש ${b} ילדים. ${f} מהם הולכים לחוג ספורט. כמה ילדים הולכים לחוג?`,
+      `בשקית יש ${b} סוכריות, ו${f} מהן אדומות. כמה סוכריות אדומות יש בשקית?`,
+      `ל${n} יש ${b} מדבקות. ${g('היא נתנה', 'הוא נתן')} לחברים ${f} מהן. כמה מדבקות ${g('נתנה', 'נתן')}?`,
+      `בספר יש ${b} עמודים. ${n} ${g('קראה', 'קרא')} ${f} מהספר. כמה עמודים ${g('קראה', 'קרא')}?`]);
+  }
+  if (p.skill === 'pc') {
+    const pc = p.a, b = p.b;
+    return pick([`בחנות יש ${b} כדורים, ו-${pc}% מהם כחולים. כמה כדורים כחולים יש בחנות?`,
+      `במבחן היו ${b} נקודות. ${n} ${g('קיבלה', 'קיבל')} ${pc}% מהנקודות. כמה נקודות ${g('קיבלה', 'קיבל')}?`,
+      `משחק עולה ${b} שקלים, ויש עליו הנחה של ${pc}%. בכמה שקלים המחיר יורד?`,
+      `בבית הספר לומדים ${b} ילדים. ${pc}% מהם מגיעים באופניים. כמה ילדים מגיעים באופניים?`]);
+  }
+  if (p.dec) {
+    const a = fmt(p.a), b = fmt(p.b);
+    return pick(p.op === '+'
+      ? [`${n} ${g('קנתה', 'קנה')} מחברת ב-${a} שקלים ועט ב-${b} שקלים. כמה שקלים ${g('שילמה', 'שילם')} בסך הכול?`,
+         `${n} ${g('רצה', 'רץ')} ${a} קילומטרים ביום ראשון ו-${b} קילומטרים ביום שני. כמה קילומטרים ${g('רצה', 'רץ')} בסך הכול?`,
+         `באריזה אחת יש ${a} קילוגרם תפוחים, ובשנייה ${b} קילוגרם. כמה קילוגרם תפוחים יש בשתי האריזות?`]
+      : [`ל${n} היו ${a} שקלים. ${g('היא קנתה', 'הוא קנה')} גלידה ב-${b} שקלים. כמה שקלים נשארו ${g('לה', 'לו')}?`,
+         `אורך החבל ${a} מטרים. חתכו ממנו ${b} מטרים. כמה מטרים נשארו?`,
+         `בבקבוק היו ${a} ליטרים מים. שתו ${b} ליטרים. כמה ליטרים נשארו בבקבוק?`]);
+  }
+  const a = fmt(p.a), b = fmt(p.b);
   const S = {
     '+': [`ל${n} יש ${a} מדבקות. סבתא ${g('נתנה לה', 'נתנה לו')} עוד ${b} מדבקות. כמה מדבקות יש ל${n} עכשיו?`,
           `בספרייה של הכיתה יש ${a} ספרים. הביאו עוד ${b} ספרים חדשים. כמה ספרים יש עכשיו בספרייה?`,
@@ -1046,7 +1234,7 @@ function raceNext() {
   setMsg(''); R.idx++; R.locked = false;
   const p = R.p = newProblem(); R.say = p.say;
   setMeta(`⏱️ מרוץ · פתרת נכון: <b>${R.correct}</b>${P.best.race ? ` · השיא: ${P.best.race}` : ''}`);
-  $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}${exprHTML([T(p.a), O(p.op), T(p.b), O('='), SLOT])}</div>${optionsHTML(shuffle([p.ans, ...distractors(p)]))}`;
+  $('#g-body').innerHTML = `<div class="prompt-card pop">${cardTop()}${exprP(p, SLOT)}</div>${optionsHTML(shuffle([p.ans, ...distractors(p)]))}`;
 }
 
 /* ---- match ---- */
@@ -1055,7 +1243,7 @@ function initMatch() {
   R.total = pairs; R.matched = 0; R.sel = []; R.tries = 0;
   const ps = []; while (ps.length < pairs) ps.push(newProblem());
   R.pairs = ps;
-  const cards = shuffle(ps.flatMap((p, i) => [{ id: i, t: p.text, kind: 'q', v: p.ans }, { id: i, t: String(p.ans), kind: 'a', v: p.ans }]));
+  const cards = shuffle(ps.flatMap((p, i) => [{ id: i, t: p.rtl ? `<span dir="rtl">${p.A} ${p.op}${p.B}</span>` : `${p.A} ${p.op} ${p.B}`, kind: 'q', v: p.ans }, { id: i, t: fmt(p.ans), kind: 'a', v: p.ans }]));
   setProg(0);
   setMeta(`🃏 ${g('חברי', 'חבר')} כל תרגיל לתשובה שלו · נשארו <b id="m-left">${pairs}</b> זוגות`);
   $('#g-body').innerHTML = `<div class="legend"><span><i style="background:#d9d2ff"></i>תרגיל</span><span><i style="background:#f3d7b0"></i>תשובה</span></div>
@@ -1099,6 +1287,8 @@ function endRound() {
     if (R.correct > (P.best.race || 0)) { P.best.race = R.correct; newRecord = R.correct > 0; if (newRecord) bonus = 5; }
   } else if (acc === 1 && R.answered) bonus = 3;
   if (bonus) addStars(bonus);
+  const newCrown = R.mode === 'times' && R.table !== 'mix' && !R.wasMaster && tableState(R.table).master;
+  if (newCrown) addStars(5);
   save();
   const rating = acc >= .9 ? 3 : acc >= .6 ? 2 : acc > 0 ? 1 : 0;
   const titles = [g('מתאמנות ומשתפרות!', 'מתאמנים ומשתפרים!'), 'יפה מאוד!', 'כל הכבוד!', g('מושלם, אלופה!', 'מושלם, אלוף!')];
@@ -1109,6 +1299,8 @@ function endRound() {
       : `ענית נכון בניסיון הראשון על <b>${R.correct}</b> מתוך <b>${R.answered}</b>`;
   let rewards = '';
   if (bonus) rewards += `<div class="reward">${R.mode === 'race' ? 'בונוס שיא' : 'בונוס סיבוב מושלם'}: +${bonus} ⭐</div>`;
+  if (newCrown) rewards += `<div class="reward">👑 קיבלת כתר בלוח הכפל של ${R.table}! +5 ⭐</div>`;
+  if (R.mode === 'times' && R.table !== 'mix' && !newCrown && !tableState(R.table).master) rewards += `<div class="reward">עוד קצת תרגול בלוח של ${R.table} והכתר 👑 שלך</div>`;
   if (R.bestCombo >= 3) rewards += `<div class="reward">🔥 הרצף הכי ארוך: ${R.bestCombo} תשובות נכונות ברצף</div>`;
   if (R.levelUp) rewards += `<div class="reward">🎉 עלית לרמה ${R.levelUp}: ${levelName(R.levelUp)}!<br>קיבלת תיבת גיבורים חינם 🎁</div>`;
   const heroBtn = canOpenBox() ? `<button class="btn pink" data-heroes>🎁 לפתוח תיבה</button>` : '';
@@ -1119,7 +1311,7 @@ function endRound() {
     <span class="earned">+${R.stars} ⭐ בסיבוב הזה</span>
     ${rewards}
     <div class="row"><button class="btn green" data-again>🔄 עוד סיבוב</button>${heroBtn}</div>
-    <div class="row"><button class="btn ghost" data-home>🏠 למסך הבית</button></div>`;
+    <div class="row">${R.mode === 'times' ? '<button class="btn ghost" data-tables>✖️ לוח אחר</button>' : ''}<button class="btn ghost" data-home>🏠 למסך הבית</button></div>`;
   show('scr-result'); updateChips();
   document.querySelectorAll('.rstars span').forEach((s, i) => { if (i < rating) setTimeout(() => s.classList.add('on'), 250 + i * 280); });
   if (rating >= 2 || newRecord) { sfx('win'); confetti(); }
@@ -1246,15 +1438,16 @@ function tryGate() {
   if (+$('#gate-in').value === gateAns) { $('#gate').hidden = true; renderParent(); }
   else { $('#gate-msg').textContent = 'לא נכון, נסו שוב'; $('#gate-msg').className = 'feedback bad'; }
 }
-const skillName = k => { const op = opOf(k), t = k.replace(/\D/g, ''); return { add: 'חיבור', sub: 'חיסור', mul: `לוח הכפל של ${t}`, div: `חילוק ב-${t}` }[op]; };
+const skillName = k => { const op = opOf(k), t = k.replace(/\D/g, ''); return { add: 'חיבור', sub: 'חיסור', mul: `לוח הכפל של ${t}`, div: `חילוק ב-${t}`,
+  mx: 'כפל בעשרות ובמאות', mm: 'כפל במספרים גדולים', dd: 'חילוק ארוך', fr: 'שבר מכמות', da: 'חיבור עשרוניים', ds: 'חיסור עשרוניים', pc: 'אחוזים' }[op] || k; };
 const cls = a => a === null ? '' : a >= .8 ? 'hi' : a >= .6 ? 'mid' : 'lo';
 function accOf(keys) { let n = 0, ok = 0; keys.forEach(k => { const s = P.stats[k]; if (s) { n += s.n; ok += s.ok; } }); return { n, ok, a: n ? ok / n : null }; }
 function renderParent() {
   const all = accOf(Object.keys(P.stats));
   const ms = Object.values(P.days).reduce((m, d) => m + (d.ms || 0), 0);
-  const ops = ['add', 'sub', 'mul', 'div'], opName = { add: 'חיבור', sub: 'חיסור', mul: 'כפל', div: 'חילוק' };
-  const opRows = ops.map(o => {
-    const r = accOf(skillsOf(o)), pct = r.a === null ? 0 : Math.round(r.a * 100);
+  const ops = TOPICS, opName = TOPIC_NAME;
+  const opRows = ops.filter(o => P.settings[o] || accOf(o === 'mul' || o === 'div' ? ALL_TABLES.map(t => o + t) : skillsOf(o)).n).map(o => {
+    const r = accOf(o === 'mul' || o === 'div' ? ALL_TABLES.map(t => o + t) : skillsOf(o)), pct = r.a === null ? 0 : Math.round(r.a * 100);
     return `<div class="oprow"><span>${opName[o]}</span><div class="meter ${cls(r.a)}"><div style="width:${pct}%"></div></div><span class="muted">${r.a === null ? 'אין נתונים' : pct + '% (' + r.n + ')'}</span></div>`;
   }).join('');
   const heatRow = op => `<tr><th>${OPS[op]}</th>${range(2, 10).map(t => {
@@ -1283,8 +1476,10 @@ function renderParent() {
     <div class="panel"><h3>הגדרות</h3>
       <div class="set-row">שם<input type="text" id="s-name" value="${esc(P.name)}" maxlength="20"></div>
       <div class="set-row">פנייה במשחק<select id="s-gender"><option value="f" ${P.gender !== 'm' ? 'selected' : ''}>בת (לשון נקבה)</option><option value="m" ${P.gender === 'm' ? 'selected' : ''}>בן (לשון זכר)</option></select></div>
-      <div class="set-row">פעולות בתרגול<div class="checks">${ops.map(o => `<label><input type="checkbox" data-op="${o}" ${s[o] ? 'checked' : ''}>${opName[o]}</label>`).join('')}</div></div>
-      <div class="set-row">טווח חיבור וחיסור<select id="s-range">${[20, 100, 1000].map(v => `<option value="${v}" ${s.range === v ? 'selected' : ''}>עד ${v}</option>`).join('')}</select></div>
+      <div class="set-row">כיתה<select id="s-grade">${range(1, 6).map(n => `<option value="${n}" ${s.grade === n ? 'selected' : ''}>${GRADE_HE[n]}'</option>`).join('')}</select></div>
+      <div class="muted" style="font-size:14px;margin:-4px 0 8px">בחירת כיתה מגדירה מחדש את הנושאים והטווח שלמטה. אחרי זה אפשר לשנות אותם ידנית.</div>
+      <div class="set-row">נושאים בתרגול<div class="checks">${ops.map(o => `<label><input type="checkbox" data-op="${o}" ${s[o] ? 'checked' : ''}>${opName[o]}</label>`).join('')}</div></div>
+      <div class="set-row">טווח חיבור וחיסור<select id="s-range">${[20, 100, 1000, 10000, 100000, 1000000].map(v => `<option value="${v}" ${s.range === v ? 'selected' : ''}>עד ${v.toLocaleString('en-US')}</option>`).join('')}</select></div>
       <div class="set-row">תרגילים בסיבוב<select id="s-per">${[5, 8, 10, 15, 20].map(v => `<option value="${v}" ${s.perRound === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       <div class="set-row"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="s-voice" ${s.voice ? 'checked' : ''}>הקראה בקול של הודעות</label>
         <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="s-sound" ${s.sound ? 'checked' : ''}>צלילים</label></div>
@@ -1299,8 +1494,9 @@ document.addEventListener('change', e => {
   else if (t.id === 's-gender') { P.gender = t.value; renderParent(); }
   else if (t.dataset.op) {
     s[t.dataset.op] = t.checked;
-    if (!['add', 'sub', 'mul', 'div'].some(o => s[o])) { s[t.dataset.op] = true; t.checked = true; toast('צריך לפחות פעולה אחת'); }
+    if (!TOPICS.some(o => s[o])) { s[t.dataset.op] = true; t.checked = true; toast('צריך לפחות פעולה אחת'); }
   }
+  else if (t.id === 's-grade') { applyGrade(+t.value); save(); renderParent(); toast(`התרגילים הותאמו ל${gradeLabel(+t.value)}`); return; }
   else if (t.id === 's-range') s.range = +t.value;
   else if (t.id === 's-per') s.perRound = +t.value;
   else if (t.id === 's-voice') s.voice = t.checked;
@@ -1317,10 +1513,16 @@ document.addEventListener('click', e => {
   if (el.dataset.gender) {
     const nm = $('#setup-name').value.trim();
     if (!nm) { $('#setup-msg').textContent = 'כתבו קודם את השם'; $('#setup-name').focus(); return; }
+    const gb = $('#setup-grades .gbtn.on');
+    if (!gb) { $('#setup-msg').textContent = 'בחרו כיתה'; return; }
+    applyGrade(+gb.dataset.setgrade);
     P.name = nm; P.gender = el.dataset.gender; giveStarter(); save(); ac(); sfx('win'); confetti();
     return renderHome();
   }
   if (el.dataset.mode) return startMode(el.dataset.mode);
+  if (el.dataset.table) return startTable(el.dataset.table === 'mix' ? 'mix' : +el.dataset.table);
+  if (el.dataset.setgrade) { document.querySelectorAll('#setup-grades .gbtn').forEach(b => b.classList.toggle('on', b === el)); sfx('tap'); return; }
+  if (el.hasAttribute('data-tables')) return startMode('times');
   if (el.dataset.k !== undefined) return typeKey(el.dataset.k);
   if (el.dataset.opt !== undefined) return answerChoice(el, +el.dataset.opt);
   if (el.dataset.tf !== undefined) return answerTF(el, el.dataset.tf === '1');
@@ -1328,7 +1530,7 @@ document.addEventListener('click', e => {
   if (el.dataset.act === 'speak') return say(R && R.say, true);
   if (el.dataset.skin) return chooseSkin(el.dataset.skin);
   if (el.dataset.hero) { P.heroes.buddy = el.dataset.hero; save(); sfx('tap'); renderHeroes(); return window.scrollTo({ top: 0, behavior: 'smooth' }); }
-  if (el.hasAttribute('data-again')) return startMode(R.mode);
+  if (el.hasAttribute('data-again')) return startMode(R.mode, R.mode === 'times' ? R.table : undefined);
   if (el.hasAttribute('data-heroes')) { R = null; return renderHeroes(); }
   if (el.hasAttribute('data-home')) return goHome();
   switch (el.id) {
@@ -1359,6 +1561,7 @@ document.addEventListener('keydown', e => {
   }
   if (!R || $('#scr-game').hidden) return;
   if (/^[0-9]$/.test(e.key)) typeKey(e.key);
+  else if (e.key === '.' || e.key === ',') typeKey('.');
   else if (e.key === 'Backspace') typeKey('del');
   else if (e.key === 'Enter') typeKey('ok');
 });
@@ -1370,6 +1573,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { try
 paintBackground();
 $('#setup-b1').innerHTML = charSVG(charById('mika'));
 $('#setup-b2').innerHTML = charSVG(charById('barki'));
+$('#setup-grades').innerHTML = range(1, 6).map(n => `<button class="gbtn" data-setgrade="${n}">${GRADE_HE[n]}'</button>`).join('');
 if (P.gender && P.name) renderHome(); else show('scr-setup');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
